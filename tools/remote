@@ -1,0 +1,39 @@
+#!/bin/bash
+# Optional helper for an already trusted lab host. No scanning and no SSH configuration.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+cd -- "$(dirname -- "$0")/.."
+usage() {
+    echo "Requires working SSH and a trusted host key. Run on the laptop."
+    echo "Example after starting bash lab 2 on the laptop"
+    echo "bash tools/remote lab@192.168.77.2 1 --two --su"
+}
+if [[ ${1:-} == --help ]]; then usage; exit 0; fi
+if (( $# < 2 )); then usage; exit 1; fi
+host=$1
+shift
+[[ $host =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { usage; exit 1; }
+[[ $1 == 1 || $1 == 2 || $1 == 3 || $1 == check || $1 == test ]] || { usage; exit 1; }
+for word in "$@"; do
+    [[ $word =~ ^[a-zA-Z0-9._-]+$ ]] || { usage; exit 1; }
+done
+key="archlab-job-$(date +%Y%m%d-%H%M%S)-$RANDOM-$RANDOM"
+opts=(-o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ClearAllForwardings=yes)
+(cd runtime && sha256sum --check --status bin/SHA256SUMS)
+echo "New directory on $host at ~/$key. Running bash lab $*"
+tar -czf - -C runtime lab bin/archlab-x86_64 bin/SHA256SUMS libexec/local.sh libexec/pick-cpu.sh libexec/collect.sh |
+    ssh -T "${opts[@]}" "$host" "umask 077 && mkdir $key && cd $key && tar -xzf -"
+result=0
+ssh -t "${opts[@]}" "$host" "cd $key && bash lab $*" || result=$?
+if [[ $1 != check && ( $result == 0 || $result == 3 ) ]]; then
+    mkdir -p results
+    dest=$(mktemp -d results/remote-XXXXXX)
+    if scp -r "${opts[@]}" "$host:$key/results" "$dest/"; then
+        echo "Local copy of results in $PWD/$dest/results"
+    else
+        echo "Could not fetch results. Check ~/$key/results on $host." >&2
+        exit 1
+    fi
+fi
+exit "$result"
