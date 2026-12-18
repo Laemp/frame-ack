@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FrameACK · Три компьютера и коммутатор</title>
+<style>
+:root{--ink:#122c43;--line:#cedae0;--teal:#086951;--light:#e5f4ee;--rust:#903919;--muted:#445e6e}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#edf2f4;font:16px/1.43 system-ui,"DejaVu Sans",sans-serif}
+main{max-width:960px;margin:24px auto}
+article{background:white;margin:20px 0;padding:34px 44px 26px;border:1px solid var(--line);border-radius:12px}
+.head,footer{display:flex;gap:12px;justify-content:space-between;align-items:center;font-size:.8em;font-weight:650}
+.head{color:var(--teal);padding-bottom:10px;border-bottom:2px solid var(--teal);letter-spacing:.065em}
+footer{color:var(--muted);padding-top:12px;border-top:1px solid var(--line);margin-top:18px}
+h1{font-size:2em;letter-spacing:-.038em;line-height:1.14;margin:.52em 0 .3em}
+h2{font-size:1.24em;letter-spacing:-.02em;margin:1.1em 0 .4em;line-height:1.24}
+h2 span{display:inline-block;color:var(--teal);margin-right:.5em;letter-spacing:0}
+p{margin:7px 0}strong{font-weight:730}
+code,pre{font: .94em/1.4 "DejaVu Sans Mono",Consolas,monospace;font-variant-ligatures:none;color:#0b4c51}
+code{background:#edf4f6;border-radius:4px;padding:.06em .27em;overflow-wrap:anywhere}
+pre{background:#142f44;color:#f2f8fa;padding:12px 16px;margin:9px 0;border-radius:7px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+a{color:var(--teal);text-decoration-thickness:1px;text-underline-offset:.16em}
+.note,.attention{padding:10px 14px;border-left:4px solid var(--teal);background:var(--light);margin:12px 0}
+.attention{background:#fff3e6;border-color:#bc521e}
+.attention strong{color:var(--rust)}
+table{width:100%;font-size:.95em;text-align:left;border-collapse:collapse;margin:9px 0;line-height:1.36}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.92em;font-weight:660;background:#e9f1f4}
+td:first-child{font-weight:650}
+td code{font-size:.93em;padding:0;background:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;column-gap:24px}
+.grid div{min-width:0}
+.params td:first-child{width:29%}
+.issue td:first-child{width:32%;color:#763313}
+.small{font-size:.91em;color:var(--muted)}
+.nowrap{white-space:nowrap}
+.tip{color:var(--teal);font-weight:680}
+@media(max-width:720px){
+ body{font-size:15px}main{margin:0}article{border:0;padding:18px 15px;margin:0 0 10px;border-radius:0}
+ h1{font-size:1.8em}.head{font-size:.72em}.grid{display:block}
+ th,td{padding:7px 5px;overflow-wrap:anywhere}
+ table{font-size:.92em}
+ .cmd,.cmd tbody,.cmd tr,.cmd td{display:block}
+ .cmd thead{display:none}.cmd td{border:none;padding:3px 4px}
+ .cmd tr{border-bottom:1px solid var(--line);padding:8px 0}
+ .cmd td:before{content:attr(data-label);font-size:.89em;display:inline-block;width:7em;color:var(--muted)}
+ .cmd td:first-child{background:var(--light)}
+ .cmd td:first-child:before{display:none}
+ .cmd td code{font-size:1em}
+ .params td:first-child,.issue td:first-child{width:35%}
+ code{overflow-wrap:anywhere}footer{flex-wrap:wrap}
+}
+@page{size:A4;margin:12mm 14mm}
+@media print{
+ body{font:9.45pt/1.31 "DejaVu Sans",sans-serif;background:white;color:#142e41;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ main{margin:0;max-width:none}article{border:none;margin:0;padding:0;break-after:page}article:last-child{break-after:auto}
+ h1{font-size:21pt;margin:9pt 0 6pt}h2{font-size:12.5pt;margin:10pt 0 4pt}p{margin:4pt 0}
+ .head{font-size:8pt;padding-bottom:5pt}
+ footer{font-size:8pt;margin-top:8pt;padding-top:6pt}table{font-size:9pt;line-height:1.29;margin:4pt 0}
+ th,td{padding:4pt 5pt}pre{margin:5pt 0;padding:7pt 9pt}
+ .note,.attention{margin:6pt 0;padding:6pt 8pt}.small{font-size:8.6pt}.grid{column-gap:14pt}
+ .issue td,.params td{padding:3.8pt 5pt}tr{break-inside:avoid}
+ a{text-decoration:none}
+}
+</style>
+</head>
+<body><main>
+<article id="start">
+<div class="head"><span>FRAMEACK &nbsp;/&nbsp; ПО «СОД»</span><a href="#fix">Если что-то пошло не так ↓</a></div>
+<h1>Запуск на трёх компьютерах</h1>
+<p>ПК1 отправляет один кадр в 2048 байт. ПК2 и ПК3 получают его через коммутатор, увеличивают свои счётчики и отвечают. Следующий кадр ПК1 отправляет после обоих ответов.</p>
+<div class="note"><strong>Используй одну версию на трёх ПК.</strong> Для запуска на выделенном стенде нужны разрешение администратора и права через <code>sudo</code> или <code>su</code>.</div>
+<h2><span>01</span>Подключи стенд</h2>
+<p>Возьми один коммутатор, его блок питания и три исправных кабеля. Соедини каждый ПК с отдельным портом. Используй выделенный стенд без подключения к сети университета. Подпиши ПК цифрами 1, 2 и 3. Запиши модель коммутатора и номер порта каждого ПК.</p>
+<p>Для запуска за каждым ПК не нужны интернет, SSH, DHCP или статические IP. Оставь сетевые профили как есть. Программа ищет участников по Ethernet.</p>
+<h2><span>02</span>Распакуй одну и ту же версию на каждом ПК</h2>
+<div class="grid">
+<div><p>Скопируй полный архив в домашнюю папку. Выполни команды в терминале.</p>
+<pre>cd ~
+tar -xzf frame-ack.tar.gz
+cd frame-ack
+bash lab check
+bash lab test</pre></div>
+<div><p><strong>CHECK OK</strong> означает, что программа запускается и порт выбран. <strong>SELFTEST OK</strong> означает, что три локальных процесса обменялись данными.</p>
+<p>На новом стенде полезно проверить ещё и права, MTU и приёмный буфер. Дождись <strong>PORT PROBE OK</strong>.</p>
+<pre>bash lab probe</pre></div>
+</div>
+<p class="small">Для запуска без исходников распакуй <code>frame-ack-runtime.tar.gz</code> и перейди в папку <code>frame-ack-runtime</code>. Каждому ПК нужен свой локальный каталог.</p>
+<h2><span>03</span>Запусти приёмники, затем отправителя</h2>
+<p>Начни с первой строки таблицы. Дождись <code>WAIT PC2</code> и <code>WAIT PC3</code>. После этого запусти команду на ПК1. Приёмники ждут старта до 5 минут. После старта длительность задаёт ПК1.</p>
+<table class="cmd">
+<thead><tr><th>Прогон</th><th>ПК2</th><th>ПК3</th><th>ПК1 последним</th></tr></thead>
+<tbody>
+<tr><td>Проверка, 10 с</td><td data-label="ПК2"><code>bash lab 2</code></td><td data-label="ПК3"><code>bash lab 3</code></td><td data-label="ПК1 в конце"><code>bash lab 1 --seconds 10</code></td></tr>
+<tr><td>Основной, 5 мин</td><td data-label="ПК2"><code>bash lab 2</code></td><td data-label="ПК3"><code>bash lab 3</code></td><td data-label="ПК1 в конце"><code>bash lab 1</code></td></tr>
+<tr><td>Длинный, 10 мин</td><td data-label="ПК2"><code>bash lab 2</code></td><td data-label="ПК3"><code>bash lab 3</code></td><td data-label="ПК1 в конце"><code>bash lab 1 --seconds 600</code></td></tr>
+<tr><td>До остановки</td><td data-label="ПК2"><code>bash lab 2</code></td><td data-label="ПК3"><code>bash lab 3</code></td><td data-label="ПК1 в конце"><code>bash lab 1 --seconds 0</code></td></tr>
+</tbody></table>
+<p><strong>Перед каждым прогоном запусти ПК2 и ПК3.</strong> В режиме <code>--seconds 0</code> дождись <code>MEASURING</code>. Когда захочешь завершить тест, нажми <code>Ctrl+C</code> один раз на ПК1. Приёмники завершатся сами.</p>
+<h2><span>04</span>Забери результаты со всех трёх ПК</h2>
+<p>После замера ПК1 покажет гистограмму. Проверь <code>sent = completed</code>, <code>missing_ack=0</code> и <code>end_ack=2</code>. На каждом приёмнике ищи <code>duplicates=0 errors=0 end=yes</code>. Значение <code>data_processed</code> у каждого должно совпасть с <code>sent</code>.</p>
+<p>Дождись <code>REPORT READY</code>. Скопируй из папок программы в отдельную папку на флешке <strong>PC1.tar.gz</strong>, <strong>PC2.tar.gz</strong> и <strong>PC3.tar.gz</strong>. Каждый архив обновляется и включает прошлые попытки этой роли в текущей папке.</p>
+<div class="attention"><strong>Если тест даже не начался,</strong> выполни <code>bash lab save 2</code> на втором ПК. Для других машин замени 2 на 1 или 3. Сохрани архив и фото ошибки. Перед отправкой проверь содержимое.</div>
+<footer><span>01 / 02 &nbsp; · &nbsp; Подготовка и запуск</span><a href="#fix">Параметры, ошибки и расшифровка ↓</a></footer>
+</article>
+<article id="fix">
+<div class="head"><span>FRAMEACK &nbsp;/&nbsp; ПО «СОД»</span><a href="#start">↑ Вернуться к запуску</a></div>
+<h1>Если запуск остановился</h1>
+<p>Прочитай последнее сообщение. Если один ПК вышел с ошибкой, на остальных нажми <code>Ctrl+C</code> один раз. Дождись восстановления параметров. После исправления снова запусти все роли.</p>
+<table class="issue"><thead><tr><th>Что видишь</th><th>Что сделать</th></tr></thead>
+<tbody>
+<tr><td>Permission denied / noexec</td><td>Перенеси исходный архив с флешки в локальную папку с правом запуска и распакуй через <code>tar</code>. Если запуск запрещён политикой вуза, обратись к администратору.</td></tr>
+<tr><td>Cannot run / CPU architecture</td><td>Узнай архитектуру через <code>uname -m</code>. Для x86_64 всё собрано. На другой архитектуре в корне полного проекта запусти <code>bash lab build</code>, затем <code>bash lab test</code>. Нужны make, компилятор C++20, заголовки Linux и binutils.</td></tr>
+<tr><td>Missing tools</td><td>Нужны Bash 4.3+, обычные системные утилиты, <code>ip</code> из iproute2 и <code>setpriv</code> с ambient capabilities из util-linux. Для отчёта нужны tar, gzip и sed. Отсутствие ethtool допустимо.</td></tr>
+<tr><td>Operation not permitted / нет sudo</td><td>Уточни права у преподавателя. Для проверки с разрешённым доступом через su подойдёт <code>bash lab probe --su</code>. Без прав сохрани отчёт. Не меняй защиту ОС.</td></tr>
+<tr><td>Select a dedicated Ethernet port</td><td>Найди нужный порт в <code>bash lab check</code>. На ПК2 подойдёт <code>bash lab 2 --dev enp3s0</code>, если порт называется enp3s0. Повтори проверку с тем же параметром.</td></tr>
+<tr><td>No dedicated physical port / default route</td><td>Проверь, что выбран отдельный проводной порт. Интерфейс с маршрутом по умолчанию, Wi-Fi и участники моста исключены. Не удаляй рабочий профиль или маршрут.</td></tr>
+<tr><td>No link / 100 Mb/s</td><td>Нужен режим 1000 Мбит/с, полный дуплекс. Проверь питание коммутатора, кабель, разъёмы и другой порт. Подожди несколько секунд.</td></tr>
+<tr><td>Cannot raise MTU</td><td>При MTU ниже 2030 скрипт временно запрашивает 2048. Проверь права и поддержку увеличенных кадров на сетевой карте и коммутаторе. Размер DATA оставь без изменений.</td></tr>
+<tr><td>No ready reply / No PC1 invitation</td><td>Проверь роли 1, 2, 3, версию архива, канал и кабели. Порты должны быть в одном сегменте без тегов VLAN и пропускать групповые кадры размером 2048 байт. Повтори короткий тест.</td></tr>
+<tr><td>ACK timeout / exit 4</td><td>При тайм-ауте проверь логи обоих приёмников. При коде 4 проверь с администратором возврат MTU и состояния порта по исходным значениям из <code>results/…/port.txt</code>.</td></tr>
+</tbody></table>
+<h2>Как читать итог</h2>
+<p><strong>PASS_BOUND</strong> означает, что в каждом цикле время до последнего ответа с запасом 1 мкс уложилось в 100 мкс. Для сдачи нужны 300 секунд и три отдельных физических ПК. Запас в 1 мкс принят в программе без независимой калибровки.</p>
+<p><strong>NOT_CONFIRMED</strong> означает, что обмен прошёл, но для части циклов лимит не подтверждён. Ответ ещё идёт обратно к ПК1, так что поздний ACK сам по себе не доказывает опоздание вычислений. <strong>FAIL_PROTOCOL_OR_INCOMPLETE</strong> означает ошибку или незавершённый обмен.</p>
+<p>В гистограмме <code>Last ACK</code> показывает время до последнего ответа в каждом цикле. Правая граница входит в интервал. В полном проекте с Python 3.8+ доступны команды <code>bash lab hist</code> или <code>bash lab hist ~/reports/PC1.tar.gz</code>.</p>
+<h2>Дополнительные параметры</h2>
+<table class="params"><tbody>
+<tr><td><code>--seconds 10</code> / <code>--two</code></td><td>На ПК1 укажи целые секунды или 0 для ручной остановки. Режим <code>--two</code> оставляет ПК1 и ПК2, по умолчанию на 10 с.</td></tr>
+<tr><td><code>--dev</code> / <code>--cpu</code></td><td>Выбор интерфейса и логического процессора на данном ПК. Пример <code>bash lab 3 --dev eno1 --cpu 2</code>.</td></tr>
+<tr><td><code>--channel 77</code></td><td>Общий номер от 1 до 254. На всех трёх должен совпадать. По умолчанию 77.</td></tr>
+<tr><td><code>--compare</code> / <code>--compact</code></td><td>Для сравнения добавь <code>--compare</code> на всех трёх ПК. Будет четыре прогона по 10 с с ACK 118, 64, 64 и 118 байт. Для одного теста с ответом в 64 байта добавь только <code>--compact</code> на ПК1.</td></tr>
+<tr><td><code>--su</code> / <code>--prepared</code></td><td>Первый вариант использует su. Второй подходит, если администратор уже выдал CAP_NET_RAW и настроил порт. Сам никаких прав не выдаёт.</td></tr>
+</tbody></table>
+<p class="small">Остальные команды доступны через <code>bash lab help</code>. Настройку <code>--rx128</code> оставь для проверенного домашнего USB-адаптера. Для сверки положи три архива в корень полного проекта и выполни <code>bash lab verify</code> с Python 3.8+. Строка MATCH подтверждает, что отчёты согласованы.</p>
+<footer><span>02 / 02 &nbsp; · &nbsp; Восстановление и параметры</span><a href="#start">↑ К первой странице</a></footer>
+</article></main></body></html>
