@@ -1,0 +1,16 @@
+The prebuilt GNU/Linux AMD64 executable uses the GNU C Library (LGPL)
+and the GCC runtime libraries (GCC Runtime Library Exception).
+See the notices and license texts in this directory.
+The full FrameACK project includes the application sources and link
+command. Keep a copy of the full project with this runtime. From its root,
+run make -B portable to rebuild against your own static system libraries
+or bash lab build to link dynamically.
+Upstream source repositories:
+https://sourceware.org/glibc/
+https://gcc.gnu.org/
+Debian source distributions:
+https://sources.debian.org/src/glibc/
+https://sources.debian.org/src/gcc-14/
+Build environment package versions:
+g++ (Debian 14.2.0-19) 14.2.0
+ldd (Debian GLIBC 2.41-12+deb13u6) 2.41
