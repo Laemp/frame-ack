@@ -1,0 +1,489 @@
+#!/bin/bash
+set -euo pipefail
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0]==4 && BASH_VERSINFO[1]<3) )); then
+    echo "Bash 4.3 or later is required." >&2; exit 1
+fi
+# Bash 4.3 treats a declared empty array as unset with nounset enabled.
+if (( BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4 )); then set +u; fi
+export LC_ALL=C
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/run/current-system/sw/bin:/run/wrappers/bin
+umask 077
+# The root wrapper sources this file. The working directory follows the
+# entry point, while the binary and helpers always live alongside this file.
+caller=$PWD
+runtime=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+cd -- "$(dirname -- "$0")"
+out='' phase=arguments
+note() {
+    if [[ -n $out && -d $out ]]; then printf '%s\n' "$*" >> "$out/status.txt" || :; fi
+    return 0
+}
+die() { note "Stopped. $*"; printf 'Stopped. %s\n' "$*" >&2; exit 1; }
+help_lab() {
+    cat <<'TXT'
+FrameACK for Linux | Connect the lab hosts to a dedicated switch.
+  bash lab check                Inspect the kit, tools, CPU and dedicated ports
+  bash lab probe                Test local L2 access without sending frames
+  bash lab save 2               Rebuild PC2.tar.gz even after an early failure
+  bash lab verify [FOLDER]      Match all three reports offline (full project, Python 3)
+  bash lab help                 Show this page
+  bash lab test                 Run a local three-process test without sudo
+  bash lab 2                    Start receiver PC2 and wait for WAIT
+  bash lab 3                    Start receiver PC3 and wait for WAIT
+  bash lab 1                    Send to PC2 and PC3 for 300 seconds
+  bash lab 1 --two              Send to PC2 only for 10 seconds
+  bash lab 1 --seconds 10       Run a short three-PC test
+  bash lab 1 --seconds 600      One continuous 10-minute run
+  bash lab 1 --seconds 0        Run until Ctrl+C on PC1. Wait for the reports.
+  bash lab hist [FILE]          Replay a saved histogram (full project, Python 3)
+  bash lab 1 --compact          Request 64-byte replies on PC1
+  bash lab 2 --compare          Receive four trials. Use --compare on every PC.
+  bash lab 1 --two --compare    Compare ACK sizes with PC2 (118, 64, 64, 118)
+  bash lab 2 --rx128            Temporarily set rx-usecs 128 on USB 3 RTL8153B only
+  bash lab build                Build and select a local binary (full project)
+  bash lab bundled              Select the included x86-64 binary
+Options for each role include --dev enp3s0, --cpu 2, --channel 77 and --su.
+Use the same channel (1-254) on every PC. No IP configuration is required.
+Use --prepared only with a ready port and CAP_NET_RAW already granted.
+Run bash lab 2, then bash lab 3, then bash lab 1 --seconds 10 to check all three hosts.
+Each physical role creates PC1.tar.gz, PC2.tar.gz or PC3.tar.gz automatically.
+Use an isolated network. The launcher may bring the port up or raise MTU to 2048.
+Use the same release on every PC. Only PC1 sets --two, --seconds and --compact.
+Use whole seconds. A positive duration sets each comparison trial (default 10).
+Zero means manual stop for a single run. Histograms print at the end.
+TXT
+}
+role=${1:-help}
+if (( $# )); then shift; fi
+case "$role" in
+    help|-h|--help) help_lab; exit 0;;
+    build) [[ -f Makefile && -f include/archlab.hpp ]] || die "Run bash lab build in the full project root."
+           make -j2 all; cp build/archlab build/local.new; mv -f build/local.new build/local; echo "Selected the local build in build/local"; exit 0;;
+    bundled) if [[ -f build/local ]]; then mv build/local build/local.previous; fi; echo "Selected the bundled build"; exit 0;;
+    hist) [[ -f tools/hist.py ]] || die "Run bash lab hist FILE in the full project root."
+          command -v python3 >/dev/null || die "Reading saved histograms needs Python 3."
+          if [[ $# == 1 && $1 != /* && $1 != -* ]]; then set -- "$caller/$1"; fi
+          exec python3 tools/hist.py "$@";;
+    verify) [[ -f tools/verify.py ]] || die "Run bash lab verify FOLDER in the full project root."
+            if [[ $# == 1 && $1 != /* && $1 != -* ]]; then set -- "$caller/$1"; fi
+            command -v python3 >/dev/null || die "Optional check requires Python 3 on the review PC."
+            exec python3 tools/verify.py "$@";;
+    save) exec bash "$runtime/libexec/collect.sh" "$@";;
+    check|test|probe|1|2|3) ;;
+    *) help_lab; exit 1;;
+esac
+dev='' cpu='' channel=77 sec='' two=0 auth=auto compare=0 compact=0 rx128=0 prepared=0
+finish_report() {
+    local rc=$1
+    trap - EXIT
+    trap '' INT TERM HUP
+    set +e
+    if [[ ! $dev =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$ ]]; then dev=''; fi
+    if [[ ! $cpu =~ ^[0-9]{1,4}$ ]]; then cpu=''; fi
+    note "final_stage=$phase"
+    note "exit_code=$rc"
+    note "finished_utc=$(date -u +%FT%TZ)"
+    if [[ $role == [123] || $role == probe ]]; then
+        bash "$runtime/libexec/collect.sh" --snapshot "$dev" "$cpu" > "$out/after.txt" ||
+           echo "The port snapshot is incomplete. See $out." >&2
+    fi
+    if [[ $role == [123] ]]; then
+        bash "$runtime/libexec/collect.sh" "$role" --dev "$dev" ||
+           echo "Archive unavailable. Keep $out. Try bash lab save $role." >&2
+    fi
+    exit "$rc"
+}
+if [[ $role == [123] || $role == probe || $role == check ]]; then
+    [[ ! -L results ]] || die "Use a private local directory without a results symlink."
+    mkdir -p results || die "Extract the archive into a writable directory in your home folder."
+    key=$role
+    if [[ $role == [123] ]]; then key=pc$role; fi
+    out=$(mktemp -d "results/$key-$(date +%Y%m%d-%H%M%S)-XXXXXX") || die "No writable results directory."
+    trap 'finish_report "$?"' EXIT
+    note "role=$role"
+    note "started_utc=$(date -u +%FT%TZ)"
+fi
+while (( $# )); do
+    case "$1" in
+        --compare) compare=1; shift;;
+        --rx128) rx128=1; shift;;
+        --compact) compact=1; shift;;
+        --two) two=1; shift;;
+        --su) auth=su; shift;;
+        --prepared) prepared=1; shift;;
+        --cpu|--dev|--channel|--seconds)
+            (( $# >= 2 )) || die "Missing value for $1"
+            case "$1" in
+                --cpu) cpu=$2; [[ $cpu =~ ^(0|[1-9][0-9]{0,3})$ && $cpu -le 1023 ]] || die "Invalid CPU";;
+                --dev) dev=$2; [[ $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || die "Invalid interface name";;
+                --channel) channel=$2; [[ $channel =~ ^[1-9][0-9]{0,2}$ && $channel -le 254 ]] || die "Channel must be 1 to 254";;
+                --seconds) sec=$2; [[ $sec =~ ^(0|[1-9][0-9]*)$ ]] || die "Use whole seconds. Use 0 to stop manually.";;
+            esac
+            shift 2;;
+        *) die "Unknown argument. Run bash lab help";;
+    esac
+done
+[[ $role == 1 || ( -z $sec && $two == 0 ) ]] || die "Only PC1 sets --seconds and --two."
+if ((prepared)); then
+    [[ $auth != su && $rx128 == 0 ]] || die "Do not combine --prepared with --su or --rx128."
+    auth=prepared
+fi
+phase=dependencies
+note "channel=$channel compare=$compare two=$two compact=$compact prepared=$prepared rx128=$rx128"
+for tool in awk grep date tee mktemp; do
+    command -v "$tool" >/dev/null || die "Missing $tool. Ask the lab administrator for the standard shell tools."
+done
+extra=()
+if (( rx128 )); then
+    [[ $role == [123] ]] || die "--rx128 is a physical-port option."
+    ethtool_bin=$(command -v ethtool) || die "--rx128 requires ethtool."
+fi
+if (( compact )); then
+    [[ $role == 1 && $compare == 0 ]] || die "Use --compact on PC1 only, without --compare."
+fi
+if (( compare )); then
+    [[ $role == [123] ]] || die "Use --compare with role 1, 2 or 3."
+    sec=${sec:-10}
+    [[ $sec != 0 ]] || die "Use a positive duration for each comparison trial."
+    extra+=(--compare --seconds "$sec")
+fi
+phase=executable
+if [[ -x build/local ]]; then
+    exe=./build/local
+else
+    [[ $(uname -m) == x86_64 ]] || die "Run bash lab build in the full project root for this CPU architecture."
+    exe="$runtime/bin/archlab-x86_64"
+    command -v sha256sum >/dev/null || die "Missing sha256sum. Ask for coreutils."
+    (cd -- "$runtime" && sha256sum -c bin/SHA256SUMS >/dev/null) || die "Checksum mismatch. Extract a fresh copy of the archive."
+    # Some ZIP extractors and web uploads omit Unix execute bits. Leave the
+    # tracked file untouched and run an owner-only copy of the verified bytes.
+    if [[ ! -x $exe ]]; then
+        [[ ! -L build ]] && mkdir -p build || die "Use a private writable build directory."
+        staged=$(mktemp build/.frame-ack-XXXXXXXX) || die "Cannot create a temporary executable."
+        if ! cp -- "$exe" "$staged" || ! chmod 700 "$staged" || ! mv -fT -- "$staged" build/bundled; then
+            rm -f -- "$staged"
+            die "Cannot prepare the bundled executable."
+        fi
+        exe=./build/bundled
+    fi
+fi
+[[ -x $exe ]] || die "Extract the original archive with tar on a local drive that allows execution."
+echo "FrameACK  |  $exe  |  $(uname -m)  |  Linux $(uname -r)"
+"$exe" --help >/dev/null || die "Cannot run the program. Check the CPU architecture and noexec."
+if [[ $role == test ]]; then exec bash "$runtime/libexec/local.sh" "$exe"; fi
+phase=ports
+net=/sys/class/net
+read_prop() { local v; if [[ -r $1 ]] && { read -r v < "$1"; } 2>/dev/null; then printf '%s' "$v"; fi; return 0; }
+is_port() {
+    local path=$net/$1
+    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && -d $path/device && ! -d $path/wireless &&
+       ! -d $path/phy80211 && ! -e $path/master && $(read_prop "$path/type") == 1 ]] &&
+       ! compgen -G "$path/upper_*" >/dev/null
+}
+has_default() {
+    local routes4 routes6
+    routes4=$(ip -o -4 route show table all dev "$1" 2>/dev/null) || return 0
+    routes6=$(ip -o -6 route show table all dev "$1" 2>/dev/null) || return 0
+    grep -Eq '(^|[[:space:]])(default|0\.0\.0\.0/0|::/0)([[:space:]]|$)' <<<"$routes4
+$routes6"
+}
+all=() live=()
+missing=''
+for tool in ip; do
+    command -v "$tool" >/dev/null || missing+=" $tool"
+done
+if (( !prepared )); then
+    if ! command -v setpriv >/dev/null; then missing+=" setpriv"
+    elif ! grep -q -- '--ambient-caps' <<<"$(setpriv --help 2>/dev/null)"; then missing+=" setpriv-with-ambient-caps"; fi
+    if (( EUID!=0 )) && ! command -v sudo >/dev/null && ! command -v su >/dev/null; then missing+=" sudo/su"; fi
+fi
+if ! command -v ethtool >/dev/null; then echo "Optional ethtool is missing. Basic checks still work."; fi
+if ! command -v tar >/dev/null || ! command -v gzip >/dev/null || ! command -v sed >/dev/null; then
+    echo "Report tools missing. Keep the results directory after the run."
+fi
+for path in "$net"/*; do
+    name=${path##*/}
+    is_port "$name" || continue
+    carrier=$(read_prop "$path/carrier")
+    suffix=''
+    if has_default "$name"; then
+        suffix='   [default route or route check failed]'
+    else
+        all+=("$name")
+        if [[ $carrier == 1 ]]; then live+=("$name"); fi
+    fi
+    detail=$(printf '%s | link=%s | %s Mb/s %s | MTU %s%s' "$name" "${carrier:-?}" \
+         "$(read_prop "$path/speed")" "$(read_prop "$path/duplex")" "$(read_prop "$path/mtu")" "$suffix")
+    echo "$detail"
+    note "$detail"
+done
+[[ -z $missing ]] || die "Missing tools$missing. Ask for iproute2 and util-linux with setpriv. See README.md."
+(( ${#all[@]} )) || die "No dedicated physical port found. Check the cable and routes. Use a separate lab port."
+if [[ -z $dev ]]; then
+    if (( ${#live[@]} == 1 )); then dev=${live[0]}
+    elif (( ${#all[@]} == 1 )); then dev=${all[0]}
+    else die "Select a dedicated Ethernet port using --dev NAME. Wi-Fi, bridge members and default routes are excluded."; fi
+fi
+is_port "$dev" || die "Device $dev is not a dedicated physical Ethernet port."
+if has_default "$dev"; then die "Device $dev carries a default route or its routes could not be checked."; fi
+phase=cpu
+if [[ -z $cpu ]]; then
+    cpu=$(bash "$runtime/libexec/pick-cpu.sh" "$dev") || cpu=$(awk '/^Cpus_allowed_list:/{split($2,a,/[-,]/);print a[1]}' /proc/self/status)
+fi
+[[ $cpu =~ ^[0-9]{1,4}$ && $cpu -le 1023 ]] && "$exe" --check-cpu "$cpu" || die "CPU $cpu is unavailable. Select an allowed logical CPU with --cpu N."
+if (( prepared )); then auth=prepared
+elif (( EUID==0 )); then auth=root
+elif [[ $auth == auto ]]; then
+    if command -v sudo >/dev/null; then auth=sudo; else auth=su; fi
+fi
+admin() {
+    case $auth in
+        root) "$@";;
+        sudo) sudo -- "$@";;
+        su) local q; printf -v q '%q ' "$@"; su --shell /bin/bash -c "exec $q" root;;
+    esac
+}
+phase=preflight
+base="$net/$dev"
+mac=$(read_prop "$base/address")
+idx=$(read_prop "$base/ifindex")
+flags=$(read_prop "$base/flags")
+before=$(read_prop "$base/mtu")
+[[ $mac =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ && $idx =~ ^[0-9]+$ && $flags =~ ^0x[0-9a-f]+$ && $before =~ ^[0-9]+$ ]] || die "Check port $dev."
+origup=$((flags&1))
+ipbin=$(command -v ip)
+priv=$(command -v setpriv || :)
+note "device=$dev cpu=$cpu access=$auth old_mtu=$before old_up=$origup"
+if [[ $role == check ]]; then
+    echo "Selected $dev | CPU $cpu | access $auth"
+    if (( !prepared && EUID!=0 )) && [[ $auth == su ]]; then
+        echo "This host needs an authorized root password for su. Check with the administrator."
+    fi
+    if [[ $(read_prop "$base/carrier") == 1 ]]; then
+        [[ $(read_prop "$base/speed") == 1000 && $(read_prop "$base/duplex") == full ]] ||
+            die "Requires 1000 Mb/s full duplex on $dev. Check the switch and cable."
+    elif (( origup )); then
+        die "No link. Check $dev, the cable and the switch. Wait a few seconds, then retry."
+    else echo "Port is down. A physical run can temporarily bring it up."; fi
+    (( flags & 0x1000 )) || die "Port $dev lacks the MULTICAST flag. Ask the lab administrator."
+    if ((before<2030)); then echo "MTU $before. A normal launch will request MTU 2048 temporarily."; fi
+    if ((prepared && (!origup || before<2030))); then die "A prepared port must be up with MTU >= 2030."; fi
+    echo "CHECK OK | a local preflight only. Access and driver support are tested by bash lab probe."
+    note 'CHECK OK'
+    exit 0
+fi
+if (( prepared && (!origup || before<2030) )); then die "A prepared port must be up with MTU >= 2030."; fi
+bash "$runtime/libexec/collect.sh" --snapshot "$dev" "$cpu" > "$out/before.txt" || echo "Host snapshot incomplete."
+if [[ $role != probe ]]; then
+phase=configuration
+cfg="$out/pc$role.conf"
+if (( two )); then sec=${sec:-10}; else sec=${sec:-300}; fi
+{
+    if [[ $role == 1 ]]; then
+        echo role=sender
+        if ((compact)); then echo compact_ack=true; fi
+        if (( two )); then echo expected=2@192.168.77.2
+        else echo expected=2@192.168.77.2,3@192.168.77.3; fi
+    else echo role=receiver; fi
+    cat <<CFG
+node_id=$role
+interface=$dev
+transport=l2
+auto_pair=true
+local_ip=192.168.77.$role
+sender_ip=192.168.77.1
+group=239.255.77.$channel
+duration_s=$sec
+limit_us=100
+frame_bytes=2048
+clock_mode=ack
+local_margin_ns=1000
+wait_mode=spin
+startup_timeout_ms=300000
+ack_timeout_ms=1000
+idle_timeout_ms=5000
+warmup_rounds=100
+summary_only=true
+output_dir=$out
+CFG
+} > "$cfg"
+"$exe" "$cfg" "${extra[@]}" --check
+echo "PC$role | $dev | CPU $cpu | channel $channel | privileges $auth"
+else
+    echo "LOCAL PROBE | $dev | access $auth | no data exchange"
+fi
+echo "Directory $PWD/$out"
+same() {
+    [[ $(read_prop "$base/ifindex") == "$idx" && $(read_prop "$base/address") == "$mac" ]]
+}
+read_rx_timer() {
+    "$ethtool_bin" -c "$dev" 2>/dev/null | awk '$1=="rx-usecs:" && $2~/^[0-9]+$/ {print $2}'
+}
+restore_mtu=0 restore_up=0 restore_rx=0 old_rx=''
+cleanup() {
+    local rc=$? failed=0 now
+    trap - EXIT
+    trap '' INT TERM HUP
+    set +e
+    if (( restore_mtu || restore_up || restore_rx )); then
+        if ! same; then
+            echo "Adapter changed. Check the original port $dev and MTU $before." >&2; failed=1
+        else
+            if (( restore_rx )); then
+                now=$(read_rx_timer)
+                if [[ $now == 128 ]]; then
+                    admin "$ethtool_bin" -C "$dev" rx-usecs "$old_rx" || failed=1
+                fi
+                if [[ $(read_rx_timer) != "$old_rx" ]]; then
+                    echo "Check rx-usecs on $dev. The original value was $old_rx." >&2
+                    failed=1
+                else
+                    echo "Verified rx-usecs $old_rx on $dev."
+                fi
+            fi
+            now=$(read_prop "$base/mtu")
+            if (( restore_mtu )) && [[ $now == 2048 ]]; then
+                admin "$ipbin" link set dev "$dev" mtu "$before" || failed=1
+            fi
+            if (( restore_up )); then
+                if has_default "$dev"; then failed=1
+                else
+                    admin "$ipbin" link set dev "$dev" down || failed=1
+                    now=$(read_prop "$base/flags")
+                    if [[ ! $now =~ ^0x[0-9a-f]+$ ]] || ((now & 1)); then failed=1; fi
+                fi
+            fi
+            if (( restore_mtu )) && [[ $(read_prop "$base/mtu") != "$before" ]]; then failed=1; fi
+            if (( failed )); then echo "Check the original settings for $dev in $out/port.txt." >&2
+            else echo "Restored $dev settings. MTU $before."; fi
+        fi
+    fi
+    note "restoration_failed=$failed"
+    if (( failed )); then finish_report 4; fi
+    finish_report "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+printf 'device=%s\nmac=%s\nifindex=%s\nold_mtu=%s\nold_up=%s\ncpu=%s\nkernel=%s\n' \
+       "$dev" "$mac" "$idx" "$before" "$origup" "$cpu" "$(uname -r)" > "$out/port.txt"
+if command -v sha256sum >/dev/null; then
+    if [[ $exe == ./build/local ]]; then sha256sum "$exe" >> "$out/port.txt"
+    else (cd -- "$runtime" && sha256sum ./bin/archlab-x86_64) >> "$out/port.txt"; fi
+fi
+phase=link
+if has_default "$dev"; then die "A default route appeared on $dev."; fi
+if (( ! origup )); then
+    echo "Bringing up $dev for this run"
+    same || die "Adapter changed before port setup."
+    restore_up=1
+    if ! admin "$ipbin" link set dev "$dev" up; then
+        nowflags=$(read_prop "$base/flags")
+        if [[ $nowflags == "$flags" ]]; then restore_up=0; fi
+        die "Cannot bring up $dev. Check permissions."
+    fi
+fi
+wait_link() {
+    local n
+    for ((n=0;n<50;n++)); do
+        same || die "Adapter changed."
+        if [[ $(read_prop "$base/carrier") == 1 && $(read_prop "$base/speed") == 1000 &&
+              $(read_prop "$base/duplex") == full ]]; then return 0; fi
+        sleep .2
+    done
+    die "Requires 1000 Mb/s full duplex on $dev. Check the cable and switch port."
+}
+wait_link
+if has_default "$dev"; then die "A default route appeared on $dev."; fi
+phase=mtu
+if (( before < 2030 )); then
+    same || die "Adapter changed before MTU setup."
+    [[ $(read_prop "$base/mtu") == "$before" ]] || die "MTU changed before setup. Retry."
+    echo "Temporarily changing MTU on $dev from $before to 2048."
+    restore_mtu=1
+    if ! admin "$ipbin" link set dev "$dev" mtu 2048; then
+        die "Cannot raise MTU to 2048. Check permissions and jumbo frame support."
+    fi
+    sleep .3
+    wait_link
+fi
+current=$(read_prop "$base/mtu")
+[[ $current =~ ^[0-9]+$ && $current -ge 2030 ]] || die "MTU changed unexpectedly. Check the Ethernet profile."
+if has_default "$dev"; then die "A default route appeared on $dev."; fi
+printf 'test_mtu=%s\nspeed=1000\nduplex=full\n' "$current" >> "$out/port.txt"
+# These read-only probes are optional. They make it easier to spot changes after a reboot.
+{
+    usb=$(read_prop "$base/device/../speed")
+    if [[ $usb =~ ^[0-9]+$ ]]; then printf 'usb_mbps=%s\n' "$usb"; fi
+    if command -v ethtool >/dev/null; then
+        ethtool -i "$dev" 2>/dev/null | grep -E '^(driver|firmware-version|bus-info):' || true
+        ethtool -c "$dev" 2>/dev/null | grep -E '^rx-usecs:' || true
+        ethtool --show-eee "$dev" 2>/dev/null | grep 'EEE status:' || true
+    fi
+} >> "$out/port.txt"
+# Only the explicitly requested, previously measured laptop setting is supported.
+if (( rx128 )); then
+    info=$("$ethtool_bin" -i "$dev" 2>/dev/null) || die "Cannot identify the Ethernet adapter."
+    if ! grep -Eq '^driver:[[:space:]]+r8152$' <<<"$info" ||
+       ! grep -Eq '^firmware-version:[[:space:]]+rtl8153b-' <<<"$info" ||
+       [[ ! $usb =~ ^[0-9]{4,6}$ || $usb -lt 5000 ]]; then
+        die "--rx128 requires an RTL8153B on USB 3.x. Omit the flag for other ports."
+    fi
+    same || die "Adapter changed."
+    old_rx=$(read_rx_timer) || die "Cannot read the original rx-usecs. Omit --rx128."
+    [[ $old_rx =~ ^[0-9]{1,10}$ ]] || die "Cannot read the original rx-usecs. Omit --rx128."
+    printf 'old_rx_usecs=%s\n' "$old_rx" >> "$out/port.txt"
+    if [[ $old_rx != 128 ]]; then
+        echo "Temporarily changing rx-usecs on $dev from $old_rx to 128."
+        restore_rx=1
+        admin "$ethtool_bin" -C "$dev" rx-usecs 128 || die "Driver rejected --rx128. Retry without it."
+        wait_link
+    fi
+    [[ $(read_rx_timer) == 128 ]] || die "The driver did not retain rx-usecs 128."
+    if has_default "$dev"; then die "A default route appeared on $dev."; fi
+    [[ $(read_prop "$base/mtu") == "$current" ]] || die "The port MTU changed. Check the Ethernet profile."
+    printf 'test_rx_usecs=128\n' >> "$out/port.txt"
+    echo "Verified rx-usecs 128 on $dev."
+fi
+phase=exchange
+same || die "Adapter changed before launch."
+if has_default "$dev"; then die "A default route appeared before launch."; fi
+if [[ $role == probe ]]; then
+    phase=probe
+    args=(--probe-port "$dev")
+    log=$out/probe.log
+else
+    args=("$cfg" --cpu "$cpu" "${extra[@]}")
+    log="$out/pc$role.log"
+fi
+run_app() {
+    if (( prepared )); then "$exe" "${args[@]}"
+    else
+        admin "$priv" "--reuid=$(id -u)" "--regid=$(id -g)" --clear-groups --bounding-set=-all,+net_raw \
+              --inh-caps=-all,+net_raw --ambient-caps=-all,+net_raw --no-new-privs \
+              "$exe" "${args[@]}"
+    fi
+}
+if (( !prepared )); then
+    echo "L2 needs CAP_NET_RAW. Use your own password for sudo or the root password for su."
+fi
+# The first SIGINT during an open measurement belongs to PC1. Keep tee
+# reading until the sender finishes the current cycle and the END exchange.
+tee_flags=()
+if [[ $role == 1 && $sec == 0 ]]; then
+    trap ':' INT
+    tee_flags=(-i)
+fi
+set +e
+run_app 2>&1 | tee "${tee_flags[@]}" "$log"
+rc=${PIPESTATUS[0]} logrc=${PIPESTATUS[1]}
+set -e
+(( logrc==0 )) || die "Could not write the log."
+if [[ $rc == 3 ]]; then
+    echo "Exchange complete. Some cycles could not be verified from ACK timing. Exit code 3."
+elif (( rc!=0 )); then
+    echo "Check the error above. See README.md. For a new trial restart all roles." >&2
+fi
+echo "Results in $PWD/$out"
+exit "$rc"
