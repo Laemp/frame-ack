@@ -1,95 +1,88 @@
 # FrameACK
 
-**Ethernet multicast with per-receiver acknowledgements on Linux.**
+**Программное обеспечение сетевого обмена данными (ПО «СОД»)** для трёх компьютеров под Linux. Реализация на C++20.
 
-PC1 sends one 2048-byte frame through a switch. PC2 and PC3 validate the
-data, increment their counters and reply independently. PC1 waits for
-both acknowledgements before sending the next frame.
+PC1 отправляет один Ethernet-кадр размером 2048 байт сразу двум получателям через коммутатор. PC2 и PC3 проверяют данные, увеличивают свои счётчики и отправляют по подтверждению (ACK). Когда PC1 получает оба ответа, он начинает следующий цикл.
 
-The lab's official title is *Программное обеспечение сетевого обмена
-данными (ПО «СОД»)*. The tested C++20 engine and its original binary keep
-the internal name `archlab`.
+**Для запуска достаточно папки [runtime/](runtime/).** В ней уже есть программа для Linux x86-64. [Инструменты анализа](tools/), исходники и тесты можно оставить на рабочем компьютере.
 
-## Quick start
+## Быстрая проверка
 
-On Linux x86-64, run this from the project root. The included executable
-is checked against its SHA-256 digest before launch.
+Откройте терминал в корне проекта или внутри скопированной папки `runtime` и выполните команду
 
 ```bash
 bash lab test
 ```
 
-Look for `SELFTEST OK`. This runs three processes on localhost over UDP.
-It checks the protocol without privileges or changes to a network adapter.
+Если при скачивании потерялись права на исполнение, скрипт проверит SHA-256 и создаст исполняемую копию программы в `build/`. Исходный файл останется без изменений.
 
-For deployment, copy only [runtime/](runtime/) to each host, or run
-`make package` to create `dist/frame-ack-runtime.tar.gz`. The same launch
-commands work in the full project root and the unpacked runtime. Run each
-copy from a writable local Linux filesystem that permits execution.
+Строка `SELFTEST OK` означает, что три локальных процесса успешно обменялись данными по UDP. Проверка занимает около двух секунд, обходится без `sudo` и сохраняет настройки сетевых интерфейсов. Задержку Ethernet измеряют на физическом стенде.
 
-## Three-PC experiment
+## Запуск на трёх компьютерах
 
-Use three dedicated 1 Gb/s full-duplex Ethernet ports and an isolated
-switch that passes untagged 2048-byte multicast frames. Physical runs use
-Linux packet sockets (`AF_PACKET`) and a memory-mapped `TPACKET_V2`
-receive ring. The launcher generates the configuration and pairs the
-roles at layer 2. There is no IP setup step.
+Подключите три выделенных порта **1 Гбит/с, полный дуплекс** к одному изолированному коммутатору. Он должен пропускать групповые кадры размером 2048 байт без тегов VLAN. Программа работает на канальном уровне через `AF_PACKET` и кольцевой буфер приёма `TPACKET_V2`. Назначать IP-адреса и настраивать SSH для обычного запуска не требуется.
 
-Run `bash lab check` on each host. Use `--dev NAME` if it detects multiple
-eligible ports. Run the receivers first and wait for `WAIT PC2` and
-`WAIT PC3`. Restart both receivers for each trial.
+1. Скопируйте одну версию [runtime/](runtime/) на каждый ПК. Выберите локальный каталог, в котором разрешены запись и исполнение файлов.
+2. В этом каталоге на всех трёх ПК выполните `bash lab check`. Если программа обнаружит несколько портов, укажите нужный в командах проверки и запуска, например `bash lab check --dev enp3s0`.
+3. Выберите строку таблицы. Запустите PC2 и PC3, дождитесь сообщений `WAIT PC2` и `WAIT PC3`, затем запустите PC1. Перед каждым новым прогоном заново запускайте обоих получателей.
 
-| Trial | PC2 | PC3 | PC1, started last |
+| Режим | PC2 | PC3 | PC1, запускается последним |
 | --- | --- | --- | --- |
-| Connectivity | `bash lab 2` | `bash lab 3` | `bash lab 1 --seconds 10` |
-| Standard | `bash lab 2` | `bash lab 3` | `bash lab 1` |
-| Ten minutes | `bash lab 2` | `bash lab 3` | `bash lab 1 --seconds 600` |
+| Проверка связи, 10 секунд | `bash lab 2` | `bash lab 3` | `bash lab 1 --seconds 10` |
+| Основной прогон, 5 минут | `bash lab 2` | `bash lab 3` | `bash lab 1` |
+| Длинный прогон, 10 минут | `bash lab 2` | `bash lab 3` | `bash lab 1 --seconds 600` |
 
-The launcher requires Bash 4.3+, common shell utilities, iproute2,
-util-linux with setpriv, tar and gzip. Use a dedicated port with authorized
-access. The launcher may temporarily bring it up or raise its MTU to 2048.
-Wait for cleanup and `REPORT READY` before copying the reports.
-See the [setup guide](docs/usage.md) for permission modes and recovery.
+Дождитесь `REPORT READY` на каждом ПК и скопируйте архивы `PC1.tar.gz`, `PC2.tar.gz` и `PC3.tar.gz` в отдельную папку. Следующий запуск может перезаписать архив той же роли.
 
-## How to read the result
+Для стенда нужны Bash 4.3+, стандартные утилиты Linux, iproute2, util-linux с `setpriv`, tar и gzip. Программа может временно включить порт и поднять MTU до 2048. Используйте выделенный интерфейс с разрешения администратора и дожидайтесь восстановления настроек.
 
-PC1 measures elapsed time from just before send until the later ACK.
-Each receiver replies after its computation, so this interval includes
-return traffic and gives an upper bound on completion time. For a cycle
-to be confirmed, the bound plus the 1 µs allowance must fit within 100 µs.
-A late ACK alone cannot establish a missed forward deadline.
+[Памятка для стенда (PDF)](docs/FrameACK-Guide.pdf) · [Параметры запуска и устранение ошибок](docs/usage.md)
 
-In the [600-second field test](docs/measurements.md) all three hosts
-completed **9,089,754 cycles** with zero missing ACKs. The median time to
-the last ACK was **65.6 µs**. The bound confirmed **99.9727%** of cycles.
-The verdict was `NOT_CONFIRMED` because 2,480 cycles remained unresolved.
+## Что показывает время до последнего ACK
 
-The terminal histogram is built in. To review the files offline, copy
-`PC1.tar.gz`, `PC2.tar.gz` and `PC3.tar.gz` into one folder, then run
-these from the full project root with Python 3.8+.
+PC1 запускает таймер перед отправкой кадра и останавливает его после получения второго ACK. Оба получателя отвечают после обработки данных. Измеренный интервал включает обратный путь и даёт верхнюю оценку времени завершения обработки на обоих ПК.
+
+Цикл считается подтверждённым, если измеренное время с запасом 1 мкс укладывается в 100 мкс. При более позднем ACK время завершения обработки остаётся неизвестным. Одного такого ответа недостаточно, чтобы установить нарушение срока.
+
+### Результат прогона на стенде за 10 минут
+
+| Показатель | Значение |
+| --- | ---: |
+| Завершено циклов | 9 089 754 |
+| Потеряно подтверждений | 0 |
+| Медиана времени до последнего ACK | 65,6 мкс |
+| 99-й процентиль | 68,1 мкс |
+| Циклы с подтверждённым временем | 9 087 274 (99,9727 %) |
+| Циклы с неопределённым временем | 2 480 |
+
+Для `PASS_BOUND` нужно подтвердить каждый цикл, поэтому итог прогона — `NOT_CONFIRMED`. [Сравнение прогонов на 60, 120 и 600 секунд](docs/measurements.md) содержит сводные показатели без идентификаторов компьютеров.
+
+## Проверка отчётов
+
+Гистограмма появляется в терминале автоматически. Чтобы сверить архивы с трёх ПК или повторно открыть гистограмму, положите их в `~/reports` и выполните из корня полного проекта с Python 3.8+
 
 ```bash
 bash lab verify ~/reports
 bash lab hist ~/reports/PC1.tar.gz
 ```
 
-`MATCH` checks consistency across the three reports. The timing verdict
-is a separate field. Keep the host reports, raw logs and crash dumps private.
+Статус `MATCH` подтверждает согласованность отчётов. Вывод о соблюдении 100 мкс указан отдельно. Архивы содержат сведения о стенде, поэтому перед публикацией проверьте их содержимое.
 
-## Project layout
+## Структура проекта
 
-| Path | Contents |
+| Путь | Назначение |
 | --- | --- |
-| [runtime/](runtime/) | Standalone launcher, x86-64 executable, checksum, required shell helpers and runtime notices |
-| [tools/](tools/) | Optional report readers, comparisons, detailed trials, manual configs and SSH helper |
-| [include/](include/) · [src/](src/) · [app/](app/) | C++20 API, protocol implementation and CLI |
-| [tests/](tests/) | Unit, loopback, launcher, packaging and configuration fuzz tests |
-| [docs/](docs/) | [Quick guide in Russian](docs/FrameACK-Guide.pdf), [usage](docs/usage.md), [implementation](docs/advanced.md) and [validation](docs/validation.md) |
+| [runtime/](runtime/) | Самостоятельный комплект для запуска, проверка SHA-256, служебные скрипты и лицензии зависимостей |
+| [tools/](tools/) | Анализ отчётов, сравнение режимов, ручные конфигурации и запуск по SSH |
+| [include/](include/) · [src/](src/) · [app/](app/) | Интерфейс библиотеки C++20, реализация протокола и точка входа программы |
+| [tests/](tests/) | Модульные и интеграционные тесты, проверка упаковки и фаззинг конфигураций |
+| [docs/](docs/) | [Руководство](docs/usage.md), [устройство протокола](docs/advanced.md) и [проверки](docs/validation.md) |
 
-## Build from source
+## Сборка и упаковка
 
-Use GNU Make, a C++20 compiler, binutils and Linux development headers.
-The supplied executable remains available after a local build.
+Команда `make package` создаёт `dist/frame-ack-runtime.tar.gz` с готовой версией для x86-64. В архив попадают только файлы комплекта запуска. Команда `make package-test` дополнительно проверяет его в отдельном каталоге.
+
+Для сборки из исходников нужны GNU Make, компилятор C++20, binutils и заголовочные файлы Linux. Библиотека и исполняемый файл сохранили внутреннее имя `archlab` для совместимости с лабораторной версией.
 
 ```bash
 bash lab build
@@ -99,7 +92,6 @@ make integration
 bash lab bundled
 ```
 
-`make` also produces `build/libarchlab.a`. Run `make kit-test` for launcher
-and simulated SSH checks, `make kit-e2e` for three simulated ports, and
-`make package-test` to exercise a standalone archive on Linux x86-64.
-Runtime library notices are in [runtime/notices/](runtime/notices/).
+Команда `bash lab build` собирает и выбирает локальную версию. Команда `bash lab bundled` возвращает готовую версию. Статическая библиотека доступна в `build/libarchlab.a`. Проверки запуска и имитацию SSH выполняет `make kit-test`, а обмен через три имитированных порта — `make kit-e2e`.
+
+[Лицензии библиотек из комплекта запуска](runtime/notices/)

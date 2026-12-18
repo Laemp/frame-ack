@@ -66,7 +66,7 @@ build/join_tests: tests/join.cpp build/libarchlab.a src/join.hpp src/ethernet.hp
 kit-test: all build/join_tests
 	./build/join_tests
 	python3 tests/launcher.py
-	./lab test
+	bash lab test
 	python3 tests/remote_mock.py
 
 .PHONY: frame-cost
