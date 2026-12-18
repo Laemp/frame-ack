@@ -1,0 +1,5 @@
+* text=auto eol=lf
+runtime/bin/archlab-x86_64 binary
+*.pdf binary
+# Preserve the original third-party notices, including upstream whitespace.
+runtime/notices/*-copyright -whitespace

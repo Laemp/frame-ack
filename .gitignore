@@ -1,0 +1,40 @@
+# Machine-specific output (both the full project and the standalone kit)
+results/
+reports/
+PC[123]*.gz
+PC[123]/
+.stand-*/
+run_*.json
+run_*.svg
+run_*.csv
+run_*.summary.txt
+*.log
+*.tar.gz
+*.tgz
+*.zip
+*.bundle
+
+# Developer builds, packaging and test output
+build/
+dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.o
+*.a
+*.d
+core
+core.*
+crash-*
+leak-*
+timeout-*
+oom-*
+
+# Per-machine configuration
+.env
+.env.*
+*.pem
+*.key
+.vscode/
+.idea/
+.DS_Store

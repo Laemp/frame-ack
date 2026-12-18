@@ -1,0 +1,4 @@
+#!/bin/bash
+# Keep the familiar entry point and write results next to the invoked launcher.
+set -e
+source "$(dirname -- "$0")/runtime/lab"
